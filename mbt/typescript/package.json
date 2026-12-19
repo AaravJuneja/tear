@@ -4,6 +4,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "imports": {
+    "#typescript": "typescript-legacy"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./cli": "./src/cli.ts"

@@ -380,6 +380,20 @@ export function stageSkill(repoRoot: string = REPO_ROOT): void {
   fs.cpSync(srcDir, path.join(dest, "tear"), { recursive: true });
 }
 
+// The splitter and Jest need the JS compiler API. TypeScript 7's sync transport still
+// requires stdout._handle.fd under Bun (oven-sh/bun#39747). Neither consumer needs tsc or lib.*.d.ts.
+export function stageTypeScript(distRoot: string): void {
+  const compiler = fileURLToPath(import.meta.resolve("typescript-legacy"));
+  const root = path.dirname(path.dirname(compiler));
+  const dest = path.join(distRoot, "typescript");
+  fs.mkdirSync(dest, { recursive: true });
+  fs.copyFileSync(compiler, path.join(dest, "compiler.cjs"));
+  fs.writeFileSync(path.join(dest, "version.json"), JSON.stringify({ version: ts.version }) + "\n");
+  for (const file of ["LICENSE.txt", "ThirdPartyNoticeText.txt"]) {
+    fs.copyFileSync(path.join(root, file), path.join(dest, file));
+  }
+}
+
 export function buildCore(repoRoot: string = REPO_ROOT): void {
   const distRoot = path.join(repoRoot, "npm", "tear", "dist");
   fs.rmSync(distRoot, { recursive: true, force: true });
@@ -390,6 +404,7 @@ export function buildCore(repoRoot: string = REPO_ROOT): void {
     compileUnit(unit);
   }
   rewriteSpecifiers(distRoot, "internal-relative");
+  stageTypeScript(distRoot);
   verifyPackageExports(path.join(repoRoot, "npm", "tear"));
   stageSkill(repoRoot);
 }

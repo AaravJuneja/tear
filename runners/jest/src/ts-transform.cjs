@@ -1,13 +1,13 @@
 // Lightweight TypeScript transformer for Jest ESM/CJS tests (e.g. `tear export --runner jest`).
 // Uses Node's built-in `module.stripTypeScriptTypes` for erasable ESM TS and falls back to
-// `typescript`'s `transpileModule` for CJS, JSX/TSX, and non-erasable syntax.
+// `typescript`'s `transpileModule` for CJS, JSX/TSX, and non-erasable syntax (the project's
+// TypeScript 5 or 6, else the bundled TypeScript 6).
 "use strict";
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const { createRequire, stripTypeScriptTypes } = require("node:module");
 const path = require("node:path");
-const legacyTypeScript = require("typescript-legacy");
 
 const THIS_SOURCE = fs.readFileSync(__filename, "utf8");
 const NODE_MAJOR = Number.parseInt((process.versions.node || "0").split(".")[0] || "0", 10);
@@ -67,9 +67,7 @@ function stripWithSuppressedWarning(sourceText) {
 function resolveTypeScript(sourcePath, options) {
   const rootDir = (options && options.config && options.config.rootDir) || process.cwd();
   const rootAnchor = path.join(rootDir, "package.json");
-  const bases = [__filename];
-  if (sourcePath) bases.push(sourcePath);
-  bases.push(rootAnchor);
+  const bases = sourcePath ? [sourcePath, rootAnchor] : [rootAnchor];
 
   for (const base of bases) {
     let req;
@@ -85,27 +83,20 @@ function resolveTypeScript(sourcePath, options) {
       continue;
     }
     const cached = tsCache.get(pkgPath);
-    if (cached !== undefined) return cached;
+    if (cached) return cached;
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-      if (Number.parseInt(pkg.version, 10) >= 7) continue;
-      let loaded;
-      const entry = {
-        version: typeof pkg.version === "string" ? pkg.version : "unknown",
-        load() {
-          if (loaded === undefined) {
-            loaded = req("typescript");
-          }
-          return loaded;
-        },
-      };
+      const { version } = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      if (!/^[56]\./.test(version)) continue;
+      const entry = { version, load: () => req("typescript") };
       tsCache.set(pkgPath, entry);
       return entry;
     } catch {
       continue;
     }
   }
-  return { version: legacyTypeScript.version, load: () => legacyTypeScript };
+  // TypeScript 7's package has no synchronous `transpileModule`, so projects on it (or with no TypeScript)
+  // get the bundled TypeScript 6.
+  return { version: require("#typescript/package.json").version, load: () => require("#typescript") };
 }
 
 module.exports = {

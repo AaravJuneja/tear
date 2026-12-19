@@ -5,6 +5,10 @@
   "private": true,
   "description": "Deterministic Simulation Testing (DST) custom runner for Jest powered by tear",
   "type": "module",
+  "imports": {
+    "#typescript": "typescript-legacy",
+    "#typescript/package.json": "typescript-legacy/package.json"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./runner": "./src/runner.ts",
