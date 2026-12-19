@@ -11,29 +11,12 @@
  * verifies that zero dangling `@tear/*` imports remain and every `package.json` export exists.
  */
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type TypeScript from "typescript";
+import ts from "typescript-legacy";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(SCRIPT_DIR, "..", "..");
-
-function loadTypeScript(): typeof TypeScript {
-  for (const anchor of [
-    import.meta.url,
-    path.join(REPO_ROOT, "hosts", "typescript", "package.json"),
-    path.join(REPO_ROOT, "mbt", "typescript", "package.json"),
-  ]) {
-    try {
-      return createRequire(anchor)("typescript") as typeof TypeScript;
-    } catch {
-      // Try next anchor.
-    }
-  }
-  throw new Error("build-packages: could not resolve 'typescript'; run 'bun install' first");
-}
-const ts = loadTypeScript();
 
 const CORE_SUBPATH_TO_DIST: Readonly<Record<string, string>> = {
   "@tear/pbt": "pbt/index.js",
@@ -176,7 +159,7 @@ function compileUnit(unit: CompileUnit): void {
     verbatimModuleSyntax: true,
     rootDir: unit.srcDir,
     outDir: unit.outDir,
-    ...(unit.paths ? { baseUrl: unit.pkgDir, paths: unit.paths } : {}),
+    paths: unit.paths,
   };
 
   const host = ts.createCompilerHost(compilerOptions);

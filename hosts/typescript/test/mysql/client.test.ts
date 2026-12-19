@@ -40,7 +40,7 @@ class Reader {
 
   constructor(socket: net.Socket) {
     socket.on("data", (chunk) => {
-      for (const packet of this.parser.push(chunk)) {
+      for (const packet of this.parser.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk)) {
         const waiter = this.waiter;
         if (waiter !== null) {
           this.waiter = null;

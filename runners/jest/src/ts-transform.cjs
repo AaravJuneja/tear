@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const { createRequire, stripTypeScriptTypes } = require("node:module");
 const path = require("node:path");
+const legacyTypeScript = require("typescript-legacy");
 
 const THIS_SOURCE = fs.readFileSync(__filename, "utf8");
 const NODE_MAJOR = Number.parseInt((process.versions.node || "0").split(".")[0] || "0", 10);
@@ -17,7 +18,6 @@ const COMMENTS_AND_STRINGS_RE =
   /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\$])*`/g;
 const STAGE3_DECORATOR_OR_ACCESSOR_RE = /(?:^|[^\w$])@[A-Za-z_$]|\baccessor\s+[\w#\[$]/m;
 const USING_DECL_RE = /\b(?:await\s+)?using\s+[\w{$]/;
-const ESM_KEYWORD_RE = /\b(?:import|export)\b/;
 const SOURCE_MAP_URL_RE = /\r?\n?\/\/#\s*sourceMappingURL=[^\r\n]*\s*$/;
 
 const tsCache = new Map();
@@ -88,6 +88,7 @@ function resolveTypeScript(sourcePath, options) {
     if (cached !== undefined) return cached;
     try {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      if (Number.parseInt(pkg.version, 10) >= 7) continue;
       let loaded;
       const entry = {
         version: typeof pkg.version === "string" ? pkg.version : "unknown",
@@ -104,14 +105,14 @@ function resolveTypeScript(sourcePath, options) {
       continue;
     }
   }
-  return null;
+  return { version: legacyTypeScript.version, load: () => legacyTypeScript };
 }
 
 module.exports = {
   getCacheKey(sourceText, sourcePath, options) {
     const isEsm = resolveIsEsm(sourcePath, options);
     const tsInfo = resolveTypeScript(sourcePath, options);
-    const tsVersion = tsInfo ? tsInfo.version : "no-ts";
+    const tsVersion = tsInfo.version;
     return crypto
       .createHash("sha256")
       .update(THIS_SOURCE)
@@ -138,38 +139,15 @@ module.exports = {
     const isEsm = resolveIsEsm(sourcePath, options);
     const isJsx = JSX_EXT_RE.test(sourcePath);
 
-    let stripErr = null;
     if (canUseStripFastPath(sourceText, sourcePath, isEsm)) {
       try {
         return { code: stripWithSuppressedWarning(sourceText) };
-      } catch (err) {
-        stripErr = err;
+      } catch {
+        // Some TypeScript syntax requires the full transpiler.
       }
     }
 
-    const tsInfo = resolveTypeScript(sourcePath, options);
-    if (!tsInfo) {
-      if (stripErr === null && !isJsx && typeof stripTypeScriptTypes === "function") {
-        try {
-          const stripped = stripWithSuppressedWarning(sourceText);
-          const sanitized = stripped.replace(COMMENTS_AND_STRINGS_RE, " ");
-          if (!ESM_KEYWORD_RE.test(sanitized)) {
-            return { code: stripped };
-          }
-        } catch (err) {
-          stripErr = err;
-        }
-      }
-      if (stripErr && stripErr.code === "ERR_INVALID_TYPESCRIPT_SYNTAX" && !isJsx) {
-        throw stripErr;
-      }
-      throw new Error(
-        `@anomaly/tear/jest/ts-transform: cannot transform TypeScript in ${sourcePath} without 'typescript' installed`,
-        stripErr ? { cause: stripErr } : undefined,
-      );
-    }
-
-    const ts = tsInfo.load();
+    const ts = resolveTypeScript(sourcePath, options).load();
     const out = ts.transpileModule(sourceText, {
       fileName: sourcePath,
       reportDiagnostics: true,

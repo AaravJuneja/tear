@@ -120,7 +120,12 @@ export async function openCloudflare(transform?: Transform): Promise<ProbeDriver
       if (w === undefined) return
       waiting.delete(m.conn)
       if (m.kind === "response" && "body" in m) {
-        w.resolve(new Response(m.status === 204 ? null : bytesOf(m.body), { status: m.status, headers: m.headers }))
+        const headers = new Headers()
+        for (const [name, value] of Object.entries(m.headers)) {
+          if (typeof value === "string") headers.set(name, value)
+          else for (const item of value) headers.append(name, item)
+        }
+        w.resolve(new Response(m.status === 204 ? null : bytesOf(m.body), { status: m.status, headers }))
       } else if (m.kind === "reset") w.reject(new Error(m.reason))
       else w.reject(new Error(`unexpected ${m.kind} to client`))
       return

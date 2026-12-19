@@ -277,7 +277,7 @@ class PacketReaderQueue {
 
   constructor(socket: net.Socket) {
     this.socket = socket;
-    socket.on("data", (chunk) => this.feed(chunk));
+    socket.on("data", (chunk) => this.feed(typeof chunk === "string" ? Buffer.from(chunk) : chunk));
     socket.on("error", (error) => this.close(error));
     socket.on("close", () => this.close(new Error("MysqlClient: the connection closed")));
   }

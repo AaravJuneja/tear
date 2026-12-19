@@ -167,6 +167,9 @@
     "skills",
     "README.md"
   ],
+  "dependencies": {
+    "typescript-legacy": "npm:typescript@6.0.3"
+  },
   "optionalDependencies": {
     "@anomaly/tear-cli-linux-x64": "0.4.0",
     "@anomaly/tear-cli-linux-arm64": "0.4.0",
