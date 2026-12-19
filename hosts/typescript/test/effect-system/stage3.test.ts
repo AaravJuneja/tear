@@ -2,11 +2,11 @@
  * Stage 3 hardening of effect() (review-sys-s2*.md SF3, SF4, SF5): finalizers never fire under a
  * deterministic runtime, the escape watch covers every clock and randomness source of plan §8,
  * WebCrypto's subtle refuses unseeded entropy, TestClock.withLive is refused, Effect's
- * Hash.random gets a fixed value, NodeNet takes a request on a self-link, and ctx.inFlight.
+ * Hash.random replays per trial, NodeNet takes a request on a self-link, and ctx.inFlight.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createRequire } from "node:module";
-import { Clock, Effect, Hash, Layer, Ref } from "effect";
+import { Clock, Effect, Hash, HashMap, HashSet, Layer, Ref } from "effect";
 import { HttpClient } from "effect/http";
 import * as WebCrypto from "effect/crypto/WebCrypto";
 import { createEffectVirtualClock } from "../../src/effect/clock.ts";
@@ -216,56 +216,93 @@ class Box {
   }
 }
 
-describe("SF5: Effect's Hash.random gets a fixed value", () => {
-  const twice = async (host: () => ReturnType<typeof effectHost>): Promise<unknown[]> => {
-    const runs: unknown[] = [];
-    for (let i = 0; i < 2; i++) {
-      const d = new Driver(host(), "client");
-      expectOk(await d.open({ seed: 5n }));
-      runs.push(resultOf(expectOk(await d.act({}))));
-      await d.close();
-    }
-    return runs;
-  };
+describe("SF5: Effect's identity hashes replay per trial", () => {
+  async function trial<A>(action: Effect.Effect<A>, patchBuiltins = false, seed = 5n, node = "client"): Promise<A> {
+    const host = effectHost({
+      runtime: effect({ patchBuiltins }),
+      layer: (tear) => tear.runtime,
+      act: () => action,
+      observe: () => Effect.succeed(null),
+    });
+    const d = new Driver(host, node);
+    expectOk(await d.open({ seed }));
+    const result = resultOf(expectOk(await d.act({})));
+    await d.close();
+    return result as A;
+  }
 
   test("hashing a Ref or a function doesn't escape, and hashes the same every trial", async () => {
-    const [first, second] = (await twice(() =>
-      effectHost({
-        layer: (tear) => tear.runtime,
-        act: () =>
-          Effect.gen(function* () {
-            const ref = yield* Ref.make(0);
-            const fn = () => 1;
-            return [Hash.hash(ref), Hash.hash(fn), Hash.hash(fn)];
-          }),
-        observe: () => Effect.succeed(null),
-      }),
-    )) as [number[], number[]];
-    expect(second).toEqual(first);
-    expect(first[1]).toBe(first[2]!);
+    const action = Effect.gen(function* () {
+      const ref = yield* Ref.make(0);
+      const fn = () => 1;
+      return [Hash.hash(ref), Hash.hash(fn), Hash.hash(fn)] as const;
+    });
+    const first = await trial(action);
+    expect(await trial(action)).toEqual(first);
+    expect(first[1]).toBe(first[2]);
   });
 
   test("an object an earlier trial hashed doesn't shift the hashes after it", async () => {
-    const [first, second] = await twice(() =>
-      effectHost({
-        layer: (tear) => tear.runtime,
-        act: () => Effect.sync(() => [Hash.hash(sharedFn), Hash.hash(() => 1)]),
-        observe: () => Effect.succeed(null),
-      }),
-    );
-    expect(second).toEqual(first);
+    const action = Effect.sync(() => [Hash.hash(sharedFn), Hash.hash(() => 1)]);
+    const first = await trial(action);
+    expect(await trial(action, false, 6n)).not.toEqual(first);
+    expect(await trial(action, false, 5n, "server")).not.toEqual(first);
+    expect(await trial(action)).toEqual(first);
+  });
+
+  test("a map built before the trial can still find its keys during and after it", async () => {
+    const key = () => 1;
+    const map = HashMap.make([key, "value"] as const);
+    const before = Hash.hash(key);
+    const action = Effect.sync(() => [HashMap.has(map, key), Hash.random(key)]);
+    expect(await trial(action)).toEqual([true, before]);
+    expect(HashMap.has(map, key)).toBe(true);
+    expect(Hash.hash(key)).toBe(before);
+  });
+
+  for (const patchBuiltins of [false, true]) {
+    test(`identity keys spread across buckets and replay in order (patchBuiltins: ${patchBuiltins})`, async () => {
+      const action = Effect.sync(() => {
+        const keys = Array.from({ length: 256 }, (_, i) => () => i);
+        const map = HashMap.fromIterable(keys.map((key, i) => [key, i] as const));
+        const set = HashSet.fromIterable(keys);
+        return {
+          hashes: keys.map((key) => Hash.random(key)),
+          found: keys.every((key) => HashMap.has(map, key) && HashSet.has(set, key)),
+          order: Array.from(set, (key) => key()),
+        };
+      });
+      const first = await trial(action, patchBuiltins);
+      expect(await trial(action, patchBuiltins)).toEqual(first);
+      expect(first.found).toBe(true);
+      expect(new Set(first.hashes).size).toBeGreaterThan(250);
+      expect(first.order).not.toEqual(Array.from({ length: 256 }, (_, i) => i));
+    });
+  }
+
+  test("patched app randomness does not capture stacks", async () => {
+    const action = Effect.sync(() => {
+      const original = Error.prepareStackTrace;
+      let captures = 0;
+      try {
+        Error.prepareStackTrace = () => {
+          captures++;
+          return "";
+        };
+        for (let i = 0; i < 100; i++) Math.random();
+        return captures;
+      } finally {
+        Error.prepareStackTrace = original;
+      }
+    });
+    expect(await trial(action, true)).toBe(0);
   });
 
   test("under patchBuiltins, hashing an object with methods doesn't move the app's Math.random", async () => {
-    const [first, second] = await twice(() =>
-      effectHost({
-        runtime: effect({ patchBuiltins: true }),
-        layer: (tear) => tear.runtime,
-        act: () => Effect.sync(() => [Hash.hash(new Box()), Math.random()]),
-        observe: () => Effect.succeed(null),
-      }),
-    );
-    expect(second).toEqual(first);
+    const action = Effect.sync(() => [Hash.hash(new Box()), Math.random()] as const);
+    const first = await trial(action, true);
+    expect(await trial(action, true)).toEqual(first);
+    expect(await trial(Effect.sync(() => Math.random()), true)).toBe(first[1]);
   });
 
   test("a plain Math.random() still escapes", async () => {

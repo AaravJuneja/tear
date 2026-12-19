@@ -645,26 +645,6 @@ function urlOf(input: string | URL | Request): string {
   return input.url;
 }
 
-/**
- * What `Math.random` returns to Effect's `Hash.random` under any handler. Effect caches that hash
- * per object for the life of the process, so an object that outlives a trial (a module-level
- * function, or since effect 4.1.6 the prototype methods hashed with every `Ref`) draws only in the
- * first trial that hashes it, and every later draw shifts. One fixed value gives the same hashes in
- * every trial, process and order; objects hashed by reference all collide, which Effect's
- * `HashMap` and `HashSet` resolve with `Equal`.
- */
-const EFFECT_HASH_DRAW = 0;
-
-/** Whether Effect's `Hash.random` called `Math.random` (hashing a function, a by-reference object, …). */
-function calledByEffectHash(): boolean {
-  const stack = new Error().stack;
-  if (typeof stack !== "string") return false;
-  // JSC can elide the wrapper. Match Hash.random itself: Hash.hash also calls user-defined methods.
-  return stack.split("\n", 4).slice(2).some((line) =>
-    /\bat (?:\S+\.)?random \(.*[\\/]effect[\\/](?:dist|src)[\\/]Hash\.[jt]s:/.test(line),
-  );
-}
-
 export const isBunRuntime = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
 
 /** Cross-realm integer typed-array tags accepted by `crypto.getRandomValues`. */
@@ -1330,7 +1310,6 @@ function install(s: HookState): Saved[] {
   set(Math, "random", function random(): number {
     const c = h();
     if (c === null) return raw.mathRandom();
-    if (calledByEffectHash()) return EFFECT_HASH_DRAW;
     if (c.mode === "watch") throw escapeOn(c, "unhooked-time", "Math.random()");
     return c.random();
   });
@@ -4386,7 +4365,6 @@ export function attachRealm(realmGlobal: Record<string, unknown>): () => void {
     set(realmMath, "random", function random(): number {
       const c = h();
       if (c === null) return rawRealmRandom();
-      if (calledByEffectHash()) return EFFECT_HASH_DRAW;
       if (c.mode === "watch") throw escapeOn(c, "unhooked-time", "Math.random()");
       return c.random();
     });
@@ -4529,7 +4507,7 @@ export function attachRealm(realmGlobal: Record<string, unknown>): () => void {
       set(realmCrypto, "getRandomValues", function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
         const c = h();
         if (c === null) return rawRealmGrv(array) as T;
-        return globalThis.crypto.getRandomValues(array as ArrayBufferView) as T;
+        return globalThis.crypto.getRandomValues(array as Parameters<Crypto["getRandomValues"]>[0]) as T;
       });
     }
     if (typeof realmCrypto["randomUUID"] === "function") {
